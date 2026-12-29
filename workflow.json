@@ -1,0 +1,872 @@
+{
+  "name": "Haven Hue Lead Manager",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "REPLACE_WITH_NEW_WEBHOOK_PATH",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.3,
+      "position": [
+        0,
+        -112
+      ],
+      "id": "cafa5b6a-b375-459f-ae33-d5c1b5f504fc",
+      "name": "Webhook"
+    },
+    {
+      "parameters": {
+        "jsCode": "const fields = $input.first().json.body.data.fields;\n\n// find an answer by its question text; turn dropdown IDs into words\nconst get = (label) => {\n  const f = fields.find(x => x.label === label);\n  if (!f) return '';\n  const v = f.value;\n  if (Array.isArray(v)) {\n    return v.map(id => {\n      const o = (f.options || []).find(o => o.id === id);\n      return o ? o.text : id;\n    }).join(', ');\n  }\n  return v ?? '';\n};\n\nreturn [{\n  json: {\n   date_received: $now.toFormat('yyyy-MM-dd'),\n    name: String(get('Full name')).trim(),\n    email: String(get('Email address')).trim().toLowerCase(),\n    phone: String(get('Phone number')).replace(/[^0-9+]/g, ''),\n    city: String(get('City')).trim().replace(/\\w\\S*/g, w => w[0].toUpperCase() + w.slice(1).toLowerCase()),\n    property_type: get('Property type'),\n    project_type: get('Project type'),\n    budget_range: get('Budget range'),\n    start_time: get('When do you want to start?'),\n    message: String(get('Tell us about your project')).trim()\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        -112
+      ],
+      "id": "e515cbaa-a647-45f1-bab3-76b9ba3e9921",
+      "name": "Code in JavaScript"
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_YOUR_RESOURCE",
+          "mode": "list"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list"
+        },
+        "filtersUI": {
+          "values": [
+            {
+              "lookupColumn": "Email",
+              "lookupValue": "={{ $json.email }}"
+            }
+          ]
+        },
+        "options": {
+          "returnFirstMatch": true
+        }
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        448,
+        -112
+      ],
+      "id": "c5ddf36b-718b-4d83-bf07-b597e4cd43a6",
+      "name": "Get row(s) in sheet",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "6f257c00-e13a-4675-96d6-443ac14b3b4d",
+              "leftValue": "={{ $json.Email }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "empty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {
+          "ignoreCase": false
+        }
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        672,
+        -112
+      ],
+      "id": "7453fde1-b5b6-4ff4-ad37-bc27dabbeee4",
+      "name": "If"
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "models/gemini-3-flash-preview"
+        },
+        "messages": {
+          "values": [
+            {
+              "content": "=You are a lead qualification assistant for Haven & Hue Interiors, an interior design studio in New Delhi.\nRead this enquiry and reply with JSON only. No extra words and no code fences. Use exactly these keys: \"summary\", \"score\", \"reason\".\n\nEnquiry:\nName: {{ $('Code in JavaScript').first().json.name }}\nCity: {{ $('Code in JavaScript').first().json.city }}\nProperty type: {{ $('Code in JavaScript').first().json.property_type }}\nProject type: {{ $('Code in JavaScript').first().json.project_type }}\nBudget range: {{ $('Code in JavaScript').first().json.budget_range }}\nWants to start: {{ $('Code in JavaScript').first().json.start_time }}\nMessage: {{ $('Code in JavaScript').first().json.message }}\n\nScoring rules:\n- High: (budget 10 lakh or more OR a full-home project) AND wants to start within 1 month.\n- Medium: clear project but budget or timeline unclear, or starts in 1 to 3 months.\n- Low: just exploring, small job, budget under 5 lakh, or starts after 3 months.\n\n\"summary\": two short sentences on what the customer wants.\n\"score\": exactly High, Medium or Low.\n\"reason\": one short sentence explaining the score."
+            }
+          ]
+        },
+        "builtInTools": {},
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.googleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        896,
+        -208
+      ],
+      "id": "0a697624-a4d1-46f2-b79e-517088d5f1e0",
+      "name": "Message a model"
+    },
+    {
+      "parameters": {
+        "jsCode": "const raw = $input.first().json.content.parts[0].text;\nconst clean = raw.replace(/```json|```/g, '').trim();\n\nlet ai;\ntry {\n  ai = JSON.parse(clean);\n} catch (e) {\n  ai = {\n    summary: raw.slice(0, 200),\n    score: 'Medium',\n    reason: 'AI reply could not be read, needs manual review'\n  };\n}\n\nconst score = ['High', 'Medium', 'Low'].includes(ai.score) ? ai.score : 'Medium';\nconst lead = $('Code in JavaScript').first().json;\n\nconst days = { High: 1, Medium: 3, Low: 7 }[score];\n\n\nreturn [{\n  json: {\n    lead_id: 'HH-' + Date.now().toString().slice(-7),\n    ...lead,\n    summary: ai.summary,\n    score: score,\n    reason: ai.reason,\n    status: 'New',\n    enquiry_count: 1,\n    follow_up_date: $now.plus({ days }).toFormat('yyyy-MM-dd')\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1248,
+        -208
+      ],
+      "id": "7f933c47-2def-440b-96ae-dfb35ebdd011",
+      "name": "Code in JavaScript1"
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_YOUR_RESOURCE",
+          "mode": "list"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Lead ID": "={{ $json.lead_id }}",
+            "Date received": "={{ $json.date_received }}",
+            "Name": "={{ $json.name }}",
+            "Email": "={{ $json.email }}",
+            "Phone": "={{ $json.phone }}",
+            "City": "={{ $json.city }}",
+            "Project type": "={{ $json.project_type }}",
+            "Property Type": "={{ $json.property_type }}",
+            "Budget band": "={{ $json.budget_range }}",
+            "Status": "={{ $json.status }}",
+            "Follow-up date": "={{ $json.follow_up_date }}",
+            "Enquiry count": "={{ $json.enquiry_count }}",
+            "Reason": "={{ $json.reason }}",
+            "Score": "={{ $json.score }}",
+            "Summary": "={{ $json.summary }}",
+            "Start time": "={{ $json.start_time }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "Lead ID",
+              "displayName": "Lead ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Date received",
+              "displayName": "Date received",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Name",
+              "displayName": "Name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Email",
+              "displayName": "Email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Phone",
+              "displayName": "Phone",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "City",
+              "displayName": "City",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Project type",
+              "displayName": "Project type",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Budget band",
+              "displayName": "Budget band",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Summary",
+              "displayName": "Summary",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Score",
+              "displayName": "Score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Reason",
+              "displayName": "Reason",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Status",
+              "displayName": "Status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Enquiry count",
+              "displayName": "Enquiry count",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Follow-up date",
+              "displayName": "Follow-up date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Property Type",
+              "displayName": "Property Type",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Start time",
+              "displayName": "Start time",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1472,
+        -208
+      ],
+      "id": "964588f3-aab6-40f7-a9d7-ceeb97bf2788",
+      "name": "Append row in sheet"
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ $('Code in JavaScript1').first().json.email }}",
+        "subject": "=We received your enquiry, {{ $('Code in JavaScript1').first().json.name.split(' ')[0] }}",
+        "message": "=<p>Hi {{ $('Code in JavaScript1').first().json.name.split(' ')[0] }},</p>\n<p>Thank you for contacting Haven &amp; Hue Interiors. We have received your enquiry about your {{ $('Code in JavaScript1').first().json.project_type.toLowerCase() }} project in {{ $('Code in JavaScript1').first().json.city }}.</p>\n<p>One of our designers will call you on {{ $('Code in JavaScript1').first().json.phone }} {{ $('Code in JavaScript1').first().json.score === 'High' ? 'within 24 hours' : 'within 2 working days' }} to discuss your ideas and plan the next steps.</p>\n<p>In the meantime, feel free to reply to this email with photos or measurements of your space. It helps us prepare.</p>\n<p>Warm regards,<br>Haven &amp; Hue Interiors<br>New Delhi</p>",
+        "options": {
+          "appendAttribution": false,
+          "senderName": "Haven & Hue Interiors"
+        }
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.3,
+      "position": [
+        1696,
+        -208
+      ],
+      "id": "d76028bc-a643-416d-b910-303a0245e881",
+      "name": "Send a message"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "dc431da4-cda5-4b6a-8a6c-fa49e0ec47be",
+              "leftValue": "={{ $('Code in JavaScript1').first().json.score }}",
+              "rightValue": "High",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        1920,
+        -208
+      ],
+      "id": "c6e02494-6137-47b6-9204-d1e09ac64268",
+      "name": "High lead"
+    },
+    {
+      "parameters": {
+        "sendTo": "REPLACE_WITH_YOUR_EMAIL",
+        "subject": "=HIGH priority lead: {{ $('Code in JavaScript1').first().json.name }} ({{ $('Code in JavaScript1').first().json.city }})",
+        "message": "=<p><b>A new HIGH priority enquiry has arrived. Please call within 24 hours.</b></p> <p>Lead ID: {{ $('Code in JavaScript1').first().json.lead_id }}<br> Name: {{ $('Code in JavaScript1').first().json.name }}<br> Phone: {{ $('Code in JavaScript1').first().json.phone }}<br> Email: {{ $('Code in JavaScript1').first().json.email }}<br> City: {{ $('Code in JavaScript1').first().json.city }}</p> <p>Property: {{ $('Code in JavaScript1').first().json.property_type }}<br> Project: {{ $('Code in JavaScript1').first().json.project_type }}<br> Budget: {{ $('Code in JavaScript1').first().json.budget_range }}<br> Wants to start: {{ $('Code in JavaScript1').first().json.start_time }}</p> <p><b>AI summary:</b> {{ $('Code in JavaScript1').first().json.summary }}<br> <b>Why High:</b> {{ $('Code in JavaScript1').first().json.reason }}</p> <p>Follow-up date: {{ $('Code in JavaScript1').first().json.follow_up_date }}</p>",
+        "options": {
+          "appendAttribution": false,
+          "senderName": "Haven & Hue Lead Alerts"
+        }
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.3,
+      "position": [
+        2144,
+        -208
+      ],
+      "id": "47d71be3-9a39-4a58-ba5d-ddd011f50b59",
+      "name": "Send a message1"
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_YOUR_RESOURCE",
+          "mode": "list"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Email": "={{ $json.Email }}",
+            "Enquiry count": "={{ Number($json['Enquiry count']) + 1 }}"
+          },
+          "matchingColumns": [
+            "Email"
+          ],
+          "schema": [
+            {
+              "id": "Lead ID",
+              "displayName": "Lead ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Date received",
+              "displayName": "Date received",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Name",
+              "displayName": "Name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Email",
+              "displayName": "Email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Phone",
+              "displayName": "Phone",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "City",
+              "displayName": "City",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Project type",
+              "displayName": "Project type",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Budget band",
+              "displayName": "Budget band",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Summary",
+              "displayName": "Summary",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Score",
+              "displayName": "Score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Reason",
+              "displayName": "Reason",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Status",
+              "displayName": "Status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Enquiry count",
+              "displayName": "Enquiry count",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Follow-up date",
+              "displayName": "Follow-up date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Property Type",
+              "displayName": "Property Type",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Start time",
+              "displayName": "Start time",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "row_number",
+              "displayName": "row_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true,
+              "readOnly": true,
+              "removed": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {
+          "cellFormat": "RAW"
+        }
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        960,
+        -16
+      ],
+      "id": "bd3ac70c-42db-4f79-8de0-575f69cc9b2c",
+      "name": "Update row in sheet"
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "triggerAtHour": 9
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        0,
+        208
+      ],
+      "id": "f7937724-1741-4c23-859e-b74d9351bd78",
+      "name": "Schedule Trigger"
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_YOUR_RESOURCE",
+          "mode": "list"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list"
+        },
+        "filtersUI": {
+          "values": [
+            {
+              "lookupColumn": "Follow-up date",
+              "lookupValue": "={{ $now.toFormat('yyyy-MM-dd') }}"
+            },
+            {
+              "lookupColumn": "Status",
+              "lookupValue": "New"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        224,
+        208
+      ],
+      "id": "601629a0-a6fd-4f7a-a7b7-6e4f391122e2",
+      "name": "Get row(s) in sheet1"
+    },
+    {
+      "parameters": {
+        "jsCode": "const rows = $input.all().map(i => i.json);\nconst order = { High: 0, Medium: 1, Low: 2 };\nrows.sort((a, b) => (order[a['Score']] ?? 3) - (order[b['Score']] ?? 3));\n\nconst items = rows.map(r =>\n  `<li><b>${r['Name']}</b> (${r['Score']}) - ${r['Phone']} - ${r['Project type']}, ${r['City']}<br>` +\n  `${r['Summary']}<br>Lead ID: ${r['Lead ID']} | Enquiries: ${r['Enquiry count']}</li><br>`\n).join('');\n\nreturn [{\n  json: {\n    count: rows.length,\n    html: `<p>Good morning! These leads are due for a follow-up today (best first):</p><ul>${items}</ul><p>After you contact a lead, change its Status in the sheet from New to Contacted so it stops appearing here.</p>`\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        448,
+        208
+      ],
+      "id": "3723616f-af7a-4217-865b-01e9bb40cb2b",
+      "name": "Code in JavaScript2"
+    },
+    {
+      "parameters": {
+        "sendTo": "REPLACE_WITH_YOUR_EMAIL",
+        "subject": "=Follow-ups due today: {{ $json.count }} lead(s)",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false,
+          "senderName": "Haven & Hue CRM"
+        }
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.3,
+      "position": [
+        672,
+        208
+      ],
+      "id": "c0d0058f-4c85-46f0-967c-ec95a25be928",
+      "name": "Send a message2"
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "Get row(s) in sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get row(s) in sheet": {
+      "main": [
+        [
+          {
+            "node": "If",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If": {
+      "main": [
+        [
+          {
+            "node": "Message a model",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Update row in sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Message a model": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript1": {
+      "main": [
+        [
+          {
+            "node": "Append row in sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Append row in sheet": {
+      "main": [
+        [
+          {
+            "node": "Send a message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send a message": {
+      "main": [
+        [
+          {
+            "node": "High lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "High lead": {
+      "main": [
+        [
+          {
+            "node": "Send a message1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Get row(s) in sheet1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get row(s) in sheet1": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript2": {
+      "main": [
+        [
+          {
+            "node": "Send a message2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true,
+    "timeSavedMode": "fixed",
+    "timezone": "Asia/Kolkata",
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "nodeGroups": [],
+  "tags": []
+}
